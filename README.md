@@ -66,6 +66,16 @@ CLI Usage
                             next to the root module's .olean (with .loogle-index
                             extension); pass this if that location is read-only.
       --max-results n       limit the number of returned hits (default: 200)
+      --exclude-theorems    omit theorems and lemmas from the results
+      --json-requests       with --interactive: read each query as a JSON object
+                            {"query": "...", "exclude_theorems": true}, where
+                            all fields but "query" are optional
+
+"Theorems" are all declarations whose type is a proposition. That covers
+everything declared with `theorem` or `lemma`, but also `Prop`-valued instances,
+axioms and structure fields, constructors of inductive propositions, and `def`s
+of proposition type. In Lean, `#find` honours
+`set_option find.excludeTheorems true`.
 
 Web service
 -----------
@@ -88,7 +98,8 @@ The wrapper accepts `--host`, `--port`, `--loogle-bin`, and `--project-dir`,
 and forwards any arguments after `--` to the loogle binary.
 
 At the path `/json?q=…` (instead of `/?q=…`), the result is returned in JSON
-format. No stability of the format is guaranteed at this point.
+format. Add `&exclude_theorems=on` to omit theorems and lemmas from the
+results. No stability of the format is guaranteed at this point.
 
 Zulip bot
 ---------

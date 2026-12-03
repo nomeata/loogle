@@ -431,6 +431,73 @@ Of these, one has a name containing "peculiar" and "the".
 #guard_msgs in
 #find "peculiar", "the"
 
+-- Theorems can be excluded with the `find.excludeTheorems` option
+
+/--
+info: Found 3 declarations mentioning my_true.
+Of these, one is not a theorem.
+• my_true : Bool
+-/
+#guard_msgs in
+set_option find.excludeTheorems true in
+#find my_true
+
+/--
+info: Found 2 declarations mentioning Bool, my_true, and Eq.
+Of these, 0 are not theorems.
+Of these, 0 match your pattern(s).
+-/
+#guard_msgs in
+set_option find.excludeTheorems true in
+#find my_true = _
+
+-- Lean elaborates `Prop`-valued instances as theorems, so they are excluded as well,
+-- while instances carrying data are kept.
+
+class MyPropClass (n : Nat) : Prop where
+  isRefl : n = n
+class MyDataClass (n : Nat) where
+  val : Nat
+instance myPropInstanceXY : MyPropClass 0 := ⟨rfl⟩
+instance myDataInstanceXY : MyDataClass 0 := ⟨0⟩
+
+/--
+info: Found 2 declarations whose name contains "InstanceXY".
+Of these, one is not a theorem.
+• myDataInstanceXY : MyDataClass (OfNat.ofNat.{0} Nat 0 (instOfNatNat 0))
+-/
+#guard_msgs in
+set_option find.excludeTheorems true in
+#find "InstanceXY"
+
+-- Theorems are recognized by their type being a proposition, not by how they were declared:
+-- constructors of inductive propositions, axioms and `def`s of proposition type are excluded,
+-- while the proposition `MyPropXZ` itself and data are kept.
+
+inductive MyPropXZ : Prop where
+  | introXZ : MyPropXZ
+axiom myAxiomXZ : MyPropXZ
+def myDataXZ : Nat := 0
+
+/--
+info: Found 4 declarations whose name contains "XZ".
+Of these, 2 are not theorems.
+• MyPropXZ : Prop
+• myDataXZ : Nat
+-/
+#guard_msgs in
+set_option find.excludeTheorems true in
+#find "XZ"
+
+-- `findThisLemma` and `doNotFindThisLemma` above are `def`s of proposition type.
+/--
+info: Found 2 declarations whose name contains "ThisLemma".
+Of these, 0 are not theorems.
+-/
+#guard_msgs in
+set_option find.excludeTheorems true in
+#find "ThisLemma"
+
 -- To make find not to print types of found definitions and lemmas use `find.showTypes` option
 
 set_option find.showTypes false

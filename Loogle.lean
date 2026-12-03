@@ -35,7 +35,14 @@ abbrev Failure := String
 def Result := (Except Failure Find.Result × Array String × Nat)
 def Printer := Result → CoreM Unit
 
-def runQuery (index : Find.Index) (maxResults : Nat) (query : String) : CoreM Result :=
+/-- Per-query search options. -/
+structure QueryOptions where
+  /-- Maximal number of hits to return. -/
+  maxResults : Nat := 200
+  /-- Omit theorems (and lemmas) from the result. -/
+  excludeTheorems : Bool := false
+
+def runQuery (index : Find.Index) (qopts : QueryOptions) (query : String) : CoreM Result :=
   withCurrHeartbeats do
     let (r, suggs) ← tryCatchRuntimeEx
       (handler := fun e => do return (.error (← e.toMessageData.toString), #[])) do
@@ -45,7 +52,8 @@ def runQuery (index : Find.Index) (maxResults : Nat) (query : String) : CoreM Re
           let filters : Array Term :=
             (Syntax.SepArray.mk (sep := ", ") s.getArgs).getElems.map (⟨·⟩)
           MetaM.run' do
-            match ← TermElabM.run' $ Loogle.Find.find index filters (maxShown := maxResults) with
+            match ← TermElabM.run' $ Loogle.Find.find index filters
+                (maxShown := qopts.maxResults) (excludeTheorems := qopts.excludeTheorems) with
             | .ok result => do
               let suggs ← result.suggestions.mapM Loogle.Find.renderFilters
               pure $ (.ok result, suggs)
@@ -113,18 +121,41 @@ def printJson : Printer := fun r => do
   IO.println (← toJson r).compress
   (← IO.getStdout).flush
 
-def single (index : Find.Index) (maxResults : Nat) (print : Printer) (query : String) :
+def single (index : Find.Index) (qopts : QueryOptions) (print : Printer) (query : String) :
     CoreM Unit := do
-  let r ← runQuery index maxResults query
+  let r ← runQuery index qopts query
   print r
 
-def interactive (index : Find.Index) (maxResults : Nat) (print : Printer) : CoreM Unit := do
+/-- Parse a request line of the `--json-requests` protocol: a JSON object with a mandatory
+`query` string and optional per-query settings, which override the defaults in `qopts`. -/
+def parseJsonRequest (qopts : QueryOptions) (line : String) :
+    Except String (QueryOptions × String) := do
+  let json ← Json.parse line
+  let .ok (.str query) := json.getObjVal? "query"
+    | throw "expected a JSON object with a string field \"query\""
+  let excludeTheorems ← match json.getObjVal? "exclude_theorems" with
+    | .ok (.bool b) => pure b
+    | .ok _ => throw "field \"exclude_theorems\" must be a boolean"
+    | .error _ => pure qopts.excludeTheorems
+  return ({ qopts with excludeTheorems }, query)
+
+/-- Answer queries read from stdin, one per line, until an empty line or EOF. Every other input
+line, malformed requests included, produces exactly one answer (a single line in `--json`
+mode). With `jsonRequests`, each line is a JSON object (see `parseJsonRequest`), otherwise it
+is the plain query. -/
+def interactive (index : Find.Index) (qopts : QueryOptions) (jsonRequests : Bool)
+    (print : Printer) : CoreM Unit := do
   IO.println "Loogle is ready."
   (← IO.getStdout).flush
   while true do
-    let query := (← (← IO.getStdin).getLine).trimAscii.copy
-    if query.isEmpty then break
-    single index maxResults print query
+    let line := (← (← IO.getStdin).getLine).trimAscii.copy
+    if line.isEmpty then break
+    if jsonRequests then
+      match parseJsonRequest qopts line with
+      | .ok (qopts', query) => single index qopts' print query
+      | .error err => print (.error s!"Invalid request: {err}", #[], 0)
+    else
+      single index qopts print line
 
 /-- How the loogle binary should treat a cached index file on disk. -/
 inductive IndexMode where
@@ -153,7 +184,14 @@ structure LoogleOptions where
   derived from the root module's `.olean` (swap `.olean` for `.loogle-index`). -/
   indexFile : Option System.FilePath := none
   maxResults : Nat := 200
+  /-- Omit theorems from the results (default for each query). -/
+  excludeTheorems : Bool := false
+  /-- In interactive mode, read JSON-encoded requests instead of plain query lines. -/
+  jsonRequests : Bool := false
   wantsHelp : Bool := false
+
+def LoogleOptions.queryOptions (opts : LoogleOptions) : QueryOptions :=
+  { maxResults := opts.maxResults, excludeTheorems := opts.excludeTheorems }
 
 /-- Try to read the `depHash` field of the Lake-generated `.trace` file sitting
 next to the given module's `.olean`. Returns `none` if there is no trace file

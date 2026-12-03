@@ -397,10 +397,23 @@ structure Failure where
   /-- Alternative suggestions, each one a full replacement filter list. -/
   suggestions : Array (Array Term)
 
+/-- Whether a constant is a theorem in the broad sense: its type is a proposition, so its value
+is a proof. Besides `theorem`s and `lemma`s, this includes `Prop`-valued instances, axioms and
+structure fields, constructors of inductive propositions, and `def`s of proposition type (such
+as deprecated aliases).
+
+Checking the type, not the kind of declaration, also matters because a `module` imports the
+theorems of other modules as axioms. The kind still serves as a cheap first check. -/
+def isProof (ci : ConstantInfo) : MetaM Bool := do
+  if ci.isTheorem then return true
+  isProp ci.type
+
 /-- The core of the `#find` engine with parsing/printing factored out, for
 programmatic use (e.g. the loogle CLI). Filters are passed in as
-already-parsed terms; the turnstile cases are detected by their syntax kind. -/
-def find (index : Index) (filters : Array Term) (maxShown := 200) :
+already-parsed terms; the turnstile cases are detected by their syntax kind.
+
+If `excludeTheorems` is set, theorems in the sense of `isProof` are dropped from the result. -/
+def find (index : Index) (filters : Array Term) (maxShown := 200) (excludeTheorems := false) :
     TermElabM (Except Failure Result) := do
   profileitM Exception "#find" (← getOptions) do
     let mut message := MessageData.nil
@@ -493,13 +506,24 @@ def find (index : Index) (filters : Array Term) (maxShown := 200) :
     let env ← getEnv
     let hits3 := hits2.filterMap env.find?
 
+    -- Filter out theorems, if requested. Done before pattern matching, which is expensive.
+    let candidates ← if excludeTheorems then do
+        let nonProofs ← hits3.filterM fun ci => return !(← isProof ci)
+        if nonProofs.size == 1 then
+          message := message ++ m!"Of these, one is not a theorem.\n"
+        else
+          message := message ++ m!"Of these, {nonProofs.size} are not theorems.\n"
+        pure nonProofs
+      else
+        pure hits3
+
     -- Filter by term patterns
     let pats ← liftM <| terms.mapM fun (isConclusionPattern, t) =>
       if isConclusionPattern then
         matchConclusion t
       else
         matchAnywhere t
-    let hits4 ← hits3.filterM fun ci => pats.allM (· ci)
+    let hits4 ← candidates.filterM fun ci => pats.allM (· ci)
     unless (pats.isEmpty) do
       if hits4.size == 1 then
         message := message ++ m!"Of these, one matches your pattern(s).\n"
@@ -520,11 +544,19 @@ def find (index : Index) (filters : Array Term) (maxShown := 200) :
       (ci, modName)
 
     -- If searching by names had hits, but searching by patterns does not,
-    -- suggest search just by names
+    -- suggest search just by names. When excluding theorems, only do so if that search
+    -- has a hit that is not a theorem.
     let mut suggestions := #[]
     if !needles.isEmpty && !indexHits.isEmpty && hits7.isEmpty then
-      let sugg : Array Term := needles.toArray.map fun n => ⟨Lean.mkIdent n⟩
-      suggestions := suggestions.push sugg
+      let namesOnlyHasHits ← if excludeTheorems then
+          indexHits.toArray.anyM fun n => do
+            let some ci := env.find? n | return false
+            return !(← isProof ci)
+        else
+          pure true
+      if namesOnlyHasHits then
+        let sugg : Array Term := needles.toArray.map fun n => ⟨Lean.mkIdent n⟩
+        suggestions := suggestions.push sugg
 
     return .ok ⟨message, hits4.size, hits7, suggestions⟩
 

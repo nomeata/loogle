@@ -252,6 +252,28 @@ class SingleWorkerTests(unittest.TestCase):
         data = json.loads(body)
         self.assertEqual(data["hits"][0]["name"], "Mock.example")
 
+    def test_exclude_theorems_is_forwarded(self):
+        for suffix, expected in [("", False),
+                                 ("&exclude_theorems=on", True),
+                                 ("&exclude_theorems=1", True),
+                                 ("&exclude_theorems=off", False)]:
+                # The server only sends the field when it is set, so the
+                # mock's default (False) stands in for "not sent".
+            with self.subTest(suffix=suffix):
+                status, _, body = http_get(self.server, "/json?q=hello" + suffix)
+                self.assertEqual(status, 200)
+                self.assertIn(f"(exclude_theorems={expected})",
+                              json.loads(body)["header"])
+
+    def test_html_exclude_theorems_checkbox(self):
+        status, _, body = http_get(self.server, "/?q=hello")
+        self.assertEqual(status, 200)
+        self.assertIn('name="exclude_theorems" value="on">', body)
+        status, _, body = http_get(self.server, "/?q=hello&exclude_theorems=on")
+        self.assertEqual(status, 200)
+        self.assertIn('name="exclude_theorems" value="on" checked>', body)
+        self.assertIn("(exclude_theorems=True)", body)
+
     def test_backend_error_surfaces_in_200(self):
         status, _, body = http_get(self.server, "/json?q=error")
         self.assertEqual(status, 200)

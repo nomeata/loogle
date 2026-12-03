@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Mock loogle backend for testing server.py.
 
-Speaks the same line-based JSON protocol as `loogle --json --interactive`:
-prints `Loogle is ready.` on stdout, then for each newline-terminated query
-read from stdin, writes one JSON line to stdout.
+Speaks the same line-based JSON protocol as
+`loogle --json --interactive --json-requests`: prints `Loogle is ready.` on
+stdout, then for each newline-terminated JSON request
+(`{"query": ..., "exclude_theorems": ...}`) read from stdin, writes one JSON
+line to stdout.
 
 Pass to server.py with `--loogle-bin ./mock-loogle.py`. Any --json /
 --interactive / other args are accepted and ignored.
@@ -19,7 +21,9 @@ Special query strings (matched verbatim) trigger specific behaviours:
   sandbox          Kill self with SIGSYS so `Popen.poll()` returns -31
                    (the sandbox-escape path).
   error            Return {"error": "mock error message"}.
-  <anything else>  Return a sample result with one hit.
+  <anything else>  Return a sample result with one hit. Its header echoes
+                   the query and the `exclude_theorems` flag, so tests can
+                   check that the server forwards both.
 
 Env vars:
   MOCK_NO_GREETING=1       Send a wrong greeting line, to exercise the
@@ -42,7 +46,7 @@ import signal
 import time
 
 
-def handle(query):
+def handle(query, exclude_theorems):
     if query == "crash":
         sys.exit(1)
     if query == "sandbox":
@@ -59,7 +63,7 @@ def handle(query):
             f.read(1)
         return {"header": f"unblocked {path}", "count": 0, "hits": [], "heartbeats": 0}
     return {
-        "header": f"Mock results for: {query}",
+        "header": f"Mock results for: {query} (exclude_theorems={exclude_theorems})",
         "count": 1,
         "hits": [{
             "name": "Mock.example",
@@ -85,8 +89,8 @@ def main():
     sys.stdout.flush()
 
     for line in sys.stdin:
-        query = line.rstrip("\n")
-        result = handle(query)
+        request = json.loads(line)
+        result = handle(request["query"], request.get("exclude_theorems", False))
         sys.stdout.write(json.dumps(result) + "\n")
         sys.stdout.flush()
 

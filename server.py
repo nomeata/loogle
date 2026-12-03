@@ -18,7 +18,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description="Loogle HTTP frontend. Any arguments after `--` are "
                     "forwarded to the loogle subprocess, appended after the "
-                    "always-passed `--json --interactive` (e.g. "
+                    "always-passed `--json --interactive --json-requests` (e.g. "
                     "`-- --module Init.Data.List.Basic --max-results 50`).",
         allow_abbrev=False,
     )
@@ -176,7 +176,8 @@ class Loogle():
         self.start()
 
     def start(self):
-        cmd = [loogleBin, "--json", "--interactive", *loogle_extra_args]
+        cmd = [loogleBin, "--json", "--interactive", "--json-requests",
+               *loogle_extra_args]
         if projectDir:
             cmd = ["lake", "-d", projectDir, "env", *cmd]
         self.loogle = subprocess.Popen(
@@ -223,9 +224,16 @@ class Loogle():
     def is_alive(self):
         return self.loogle.poll() is None
 
-    def do_query(self, query):
+    def do_query(self, query, exclude_theorems):
+        # One JSON object per line; json.dumps escapes any newlines. Options are
+        # only sent when set, so that the worker's own defaults (e.g. a
+        # forwarded `--exclude-theorems`) still apply otherwise.
+        request = {"query": query}
+        if exclude_theorems:
+            request["exclude_theorems"] = True
+        request = json.dumps(request)
         try:
-            self.loogle.stdin.write(bytes(query, "utf8"));
+            self.loogle.stdin.write(bytes(request, "utf8"));
             self.loogle.stdin.write(b"\n");
             self.loogle.stdin.flush();
             output_json = self.loogle.stdout.readline()
@@ -260,10 +268,11 @@ class Loogle():
                 "removing worker from pool.",
                 "_backend_error": True}
 
-    def query(self, query):
+    def query(self, query, exclude_theorems=False):
         m_queries.inc()
-        print(f"Query: {json.dumps(query)}", flush=True)
-        output = self.do_query(query)
+        flags = " (excluding theorems)" if exclude_theorems else ""
+        print(f"Query: {json.dumps(query)}{flags}", flush=True)
+        output = self.do_query(query, exclude_theorems)
         if "error" in output and not output.pop("_backend_error", False):
             m_errors_loogle.inc()
         if "count" in output:
@@ -317,8 +326,11 @@ def _return_or_drop_worker(worker):
             "Worker is dead after attempted restart; removing from pool.\n")
 
 # link formatting
-def locallink(query):
-    return f"?q={urllib.parse.quote(query)}"
+def locallink(query, exclude_theorems=False):
+    link = f"?q={urllib.parse.quote(query)}"
+    if exclude_theorems:
+        link += "&exclude_theorems=on"
+    return link
 
 def querylink(query):
     return f"https://loogle.lean-lang.org/?q={urllib.parse.quote(query)}"
@@ -485,6 +497,7 @@ class MyHandler(HandlerBase):
             overloaded = False
             url = urllib.parse.urlparse(self.path)
             want_json = False
+            exclude_theorems = False
             user_agent = self.headers.get("user-agent", "") or ""
 
             if url.path == "/loogle.png":
@@ -531,6 +544,7 @@ class MyHandler(HandlerBase):
 
             url_query = url.query
             params = urllib.parse.parse_qs(url_query)
+            exclude_theorems = params.get("exclude_theorems", [""])[0] in ("on", "1", "true")
             if "q" in params and len(params["q"]) == 1:
                 if "meta-externalagent" in user_agent:
                         m_client.labels("meta-agent").inc()
@@ -564,7 +578,7 @@ class MyHandler(HandlerBase):
                         overloaded = True
                     else:
                         try:
-                            result = worker.query(query)
+                            result = worker.query(query, exclude_theorems)
                         finally:
                             _return_or_drop_worker(worker)
 
@@ -633,6 +647,10 @@ class MyHandler(HandlerBase):
                       box-shadow: 0 0 1px var(--color-primary);
                     }
 
+                    /* Search options below the query */
+                    .searchoptions { margin-top: 0.5rem; font-size: 0.9em; }
+                    .searchoptions input { margin-right: 0.3rem; }
+
                     /* Copy buttons */
                     span.copy { cursor: pointer; }
                 </style>
@@ -665,6 +683,9 @@ class MyHandler(HandlerBase):
                 <div class="textinput" id="query" name="q" contenteditable="true" autofocus="true" autocorrect="false">{html.escape(query)}</div>
                 <button type="submit" id="submit">#find</button>
                 <button type="submit" name="lucky" value="yes" title="Directly jump to the documentation of the first hit.">#lucky</button>
+                </div>
+                <div class="searchoptions">
+                <label title="Omit declarations whose type is a proposition: theorems and lemmas, but also e.g. instances of Prop-valued classes such as Nontrivial or Fact."><input type="checkbox" name="exclude_theorems" value="on"{" checked" if exclude_theorems else ""}>Exclude theorems</label>
                 </div>
                 </form>
                 </section>
@@ -703,7 +724,7 @@ class MyHandler(HandlerBase):
             if "suggestions" in result:
                 self.wfile.write(b'<h2>Did you maybe mean</h2><ul>')
                 for sugg in result["suggestions"]:
-                    link = locallink(sugg)
+                    link = locallink(sugg, exclude_theorems)
                     self.wfile.write(bytes(f'<li>🔍 <a href={link}><code>{html.escape(sugg)}</code></a></li>', "utf-8"))
                 self.wfile.write(b'</ul>')
 

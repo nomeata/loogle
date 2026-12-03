@@ -208,6 +208,46 @@ myUniqueValue_eq (from MyMod)'
 run_scenario "lake-env mixed ident + turnstile filters" "$MIXED_EXPECTED" \
   bash -c "cd $TESTS_DIR/lake-env && lake env '$LOOGLE_BIN' --index-mode none --module MyMod 'myUniqueValue, |- _ = _'"
 
+# --exclude-theorems drops the theorem `myUniqueValue_eq`.
+EXCL_EXPECTED='Found 2 declarations mentioning myUniqueValue.
+Of these, one is not a theorem.
+
+myUniqueValue (from MyMod)'
+run_scenario "lake-env --exclude-theorems" "$EXCL_EXPECTED" \
+  bash -c "cd $TESTS_DIR/lake-env && lake env '$LOOGLE_BIN' --index-mode none --module MyMod --exclude-theorems 'myUniqueValue'"
+
+# When excluding theorems leaves no hit for a pattern, the "search by names
+# only" suggestion is still offered if that search has non-theorem hits.
+SUGG_EXCL_EXPECTED="['myUniqueValue']"
+run_scenario "lake-env --exclude-theorems keeps useful suggestion" "$SUGG_EXCL_EXPECTED" \
+  bash -c "cd $TESTS_DIR/lake-env && lake env '$LOOGLE_BIN' --index-mode none --module MyMod --json --exclude-theorems 'myUniqueValue, \"zzz\"' \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin).get(\"suggestions\"))'"
+
+# --json-requests: per-query options in interactive mode (as used by
+# server.py). Each request line, malformed ones included, gets exactly one
+# answer; an omitted `exclude_theorems` falls back to the CLI default.
+JSONREQ_EXPECTED='Loogle is ready.
+Found 2 declarations mentioning myUniqueValue.
+
+myUniqueValue (from MyMod)
+myUniqueValue_eq (from MyMod)
+Found 2 declarations mentioning myUniqueValue.
+Of these, one is not a theorem.
+
+myUniqueValue (from MyMod)
+Invalid request: expected a JSON object with a string field "query"
+Found 2 declarations mentioning myUniqueValue.
+Of these, one is not a theorem.
+
+myUniqueValue (from MyMod)'
+run_scenario "lake-env --interactive --json-requests" "$JSONREQ_EXPECTED" \
+  bash -c "cd $TESTS_DIR/lake-env && printf '%s\\n' \
+    '{\"query\": \"myUniqueValue\", \"exclude_theorems\": false}' \
+    '{\"query\": \"myUniqueValue\", \"exclude_theorems\": true}' \
+    '{\"exclude_theorems\": true}' \
+    '{\"query\": \"myUniqueValue\"}' \
+  | lake env '$LOOGLE_BIN' --index-mode none --module MyMod --exclude-theorems --interactive --json-requests"
+
 # ---------------------------------------------------------------------------
 # Index lifecycle scenarios — all in the lake-env project for simplicity.
 # ---------------------------------------------------------------------------

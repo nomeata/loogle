@@ -65,6 +65,8 @@ def lakeLongOption : (opt : String) → CliM PUnit
     let arg ← takeArg "--max-results"
     let some n := arg.toNat? | throw <| Lake.CliError.invalidOptArg "--max-results" arg
     modifyThe LoogleOptions ({· with maxResults := n})
+| "--exclude-theorems" => modifyThe LoogleOptions ({· with excludeTheorems := true})
+| "--json-requests" => modifyThe LoogleOptions ({· with jsonRequests := true})
 | opt         => throw <| Lake.CliError.unknownLongOption opt
 
 def lakeOption :=
@@ -95,6 +97,10 @@ OPTIONS:
                         next to the root module's .olean (with .loogle-index
                         extension); pass this if that location is read-only.
   --max-results n       limit the number of returned hits (default: 200)
+  --exclude-theorems    omit theorems and lemmas from the results
+  --json-requests       with --interactive: read each query as a JSON object
+                        {\"query\": \"...\", \"exclude_theorems\": true},
+                        where all fields but \"query\" are optional
 " ++
 if compileTimeSearchPath.isEmpty then "" else "
 Default search path
@@ -116,9 +122,9 @@ unsafe def cliMain : CliM PUnit := do
       queries.isEmpty && not opts.interactive && not workWithoutQuery
     then IO.println usage
     else work opts  fun index => do
-      queries.forM (single index opts.maxResults print)
+      queries.forM (single index opts.queryOptions print)
       if opts.interactive
-      then interactive index opts.maxResults print
+      then interactive index opts.queryOptions opts.jsonRequests print
 
 unsafe def main (args : List String) : IO UInt32 := do
   try

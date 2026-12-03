@@ -31,9 +31,17 @@ register_option find.showTypes : Bool := {
   descr    := "showing types in #find"
 }
 
+/-- Option to control whether `#find` should omit theorems (and lemmas) from its results. -/
+register_option find.excludeTheorems : Bool := {
+  defValue := false
+  descr    := "omit theorems from the results of #find"
+}
+
 private def elabFind (ref : Lean.Syntax) (filters : Array (Lean.TSyntax `term)) :
     TermElabM Unit := do
-  match ← find (← cachedIndex.get) filters with
+  let excludeTheorems := (← Lean.MonadOptions.getOptions).get
+      find.excludeTheorems.name find.excludeTheorems.defValue
+  match ← find (← cachedIndex.get) filters (excludeTheorems := excludeTheorems) with
   | .error ⟨refErr, warn, suggestions⟩ => do
     Lean.logErrorAt refErr warn
     unless suggestions.isEmpty do
@@ -116,6 +124,11 @@ names only by setting `find.showTypes` to `false`:
 
 ```lean
 set_option find.showTypes false
+```
+
+To only find definitions, structures etc., but not theorems and lemmas, use
+```lean
+set_option find.excludeTheorems true
 ```
 -/
 elab(name := findSyntax) s:"#find " args:term,* : command =>
